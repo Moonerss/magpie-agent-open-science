@@ -11,3 +11,9 @@ The descriptor does not probe Magpie endpoints, read files, start processes, or
 assume fields that the contract did not provide. Gateway URLs, gateway keys,
 selected model IDs, catalog IDs, and known catalog metadata are preserved as
 received. Upstream vendor credentials are never accepted as descriptor input.
+The companion runtime resolver accepts only the verified Open Science profile
+layout. Desktop uses the platform app-data root; `osd server` uses explicit
+`--state-dir` before `OSD_STATE_DIR`. It requires the bundled `osd-plugin` marker,
+the app-private runtime directory structure, and valid OpenCode JSON/JSONC
+configuration. It does not create directories, scan the home directory, or read
+auth files.

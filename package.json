@@ -5,12 +5,16 @@
   "keywords": ["open-science", "magpie-agent", "magpie-plugin"],
   "license": "MIT",
   "type": "module",
-  "files": ["openscience.agent.js", "openscience.test.mjs", "README.md"],
+  "files": ["openscience.agent.js", "runtime-discovery.js", "openscience.test.mjs", "README.md"],
   "scripts": {
     "test": "bun test openscience.test.mjs"
   },
   "engines": {
     "magpie": ">=0.1.4637 <0.2.0"
+  },
+  "openScience": {
+    "desktop": ">=0.7.0 <0.8.0",
+    "server": ">=0.7.0 <0.8.0"
   },
   "magpie": {
     "agent": "./openscience.agent.js",
