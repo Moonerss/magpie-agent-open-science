@@ -28,11 +28,10 @@ auth files.
 | OpenCode configuration bridge | JSON/JSONC with OpenCode schema | Temporary-file tests cover preservation, simulated connect/update/disconnect, malformed config, drift, symlink rejection, and journal conflict. They are unit fixtures, not a live Open Science integration. |
 
 The tested Windows/macOS/Linux values are portable path/schema fixtures, not
-validation on those operating systems. The current repository does not prove
-installation or an end-to-end Magpie descriptor-to-companion flow, gateway or
-model availability, in-app model switching, process restart behavior, disconnect
-and reconnect, or real concurrent-write recovery. Issues 04, 05, and 06 remain
-open; do not treat this package as having those release guarantees.
+validation on those operating systems. The repository does not certify every
+version in the declared ranges or verify native Open Science installations,
+gateway/model availability, process reload behavior, or crash/power-loss
+behavior on all platforms. The companion does not probe or health-check Magpie.
 
 The supported scope is a local Open Science Desktop instance or local `osd
 server`. Connecting does not stop or restart a running process. Reopen Desktop
@@ -41,10 +40,44 @@ the bridge requires explicit `recover()` before further mutation. On malformed,
 unsupported, symlinked, ambiguous, drifted, or concurrently changed targets, it
 refuses the unsafe mutation and retains available backup/journal recovery
 material. Inspect and preserve the original backup and ownership/journal files;
-resolve the conflict manually rather than deleting artifacts or forcing a
-whole-file restore. Upstream vendor credentials are not descriptor inputs, but
-their absence from every end-to-end log, workspace, provenance, and recovery
-export has not been validated.
+resolve conflicts manually rather than deleting artifacts or forcing a
+whole-file restore. Gateway keys are persisted as the OpenCode custom provider
+credential; upstream vendor credentials are not accepted as descriptor input.
+
+## Companion API
+
+Import `connectOpenScience(intent, options)` from `companion.js` and pass the
+versioned object returned by the descriptor's `connect(input)` method. This
+companion API performs no gateway request or health check.
+
+```js
+import { connect } from "./openscience.agent.js";
+import { connectOpenScience } from "./companion.js";
+
+const intent = connect(magpieInjectedInput);
+const result = connectOpenScience(intent, {
+  profile: "desktop", // or "server"
+  // For osd server, provide the actual explicit state directory, or rely on
+  // OSD_STATE_DIR from the process environment.
+});
+```
+
+Desktop discovery uses platform app data; server discovery uses explicit
+`stateDir` before `OSD_STATE_DIR` and never falls back to Desktop paths.
+Optional `candidateRoots` are caller-provided candidate sets; multiple verified
+candidates return `ambiguous` rather than choosing one. An optional `stateDir`
+selects the companion's durable bridge metadata location. The API returns
+`connected` or `updated` with the profile, reload requirement, and an action to
+reopen Desktop or restart the local server. Failures return explicit `missing`,
+`unsupported`, `malformed`, `ambiguous`, `conflict`, or `write-failed` statuses
+with a next step. It never starts/stops processes. Reconnection errors including
+a held bridge lock map to `conflict`; resolve ownership/write issues before
+retrying. Do not serialize the connection intent or gateway key to logs.
+
+The intent schema is version 1 and consists only of `agent: "openscience"`,
+`gateway: { v1, key }`, and optional `model`, `models`, and `agentMetadata` from
+the installed Magpie contract. The bridge persists the Magpie gateway key as
+OpenCode's provider credential, never an upstream vendor credential.
 
 ## Development
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { discoverRuntime, resolveDesktopRoot } from "./runtime-discovery.js";
+import { connectOpenScience } from "./companion.js";
 import { ConfigBridge } from "./config-bridge.js";
 import { agent, connect } from "./openscience.agent.js";
 import pkg from "./package.json" with { type: "json" };
@@ -90,6 +91,51 @@ const fixture = {
   ],
   agent: { id: "openscience", version: "0.1.0", profile: "desktop" },
 };
+
+test("companion connects descriptor intent and persists only Magpie gateway credentials", async () => {
+  const root = tempRoot("connect-e2e");
+  await runtimeFixture(root, { config: '{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"keep":true}}' });
+  const intent = connect(fixture);
+  const result = connectOpenScience(intent, { profile: "desktop", desktopRoot: root, stateDir: path.join(root, "adapter-state") });
+  assert.deepEqual(result, { status: "connected", profile: "desktop", reload: "reopen", changed: true, action: "Reopen Open Science to load the Magpie connection." });
+  const configFile = path.join(root, "runtime/xdg-config/opencode/opencode.json");
+  const saved = JSON.parse(await readFile(configFile, "utf8"));
+  assert.equal(saved.provider.magpie.options.baseURL, fixture.gateway.v1);
+  assert.equal(saved.provider.magpie.options.apiKey, fixture.gateway.key);
+  assert.equal(saved.model, "magpie/route/research-group");
+  assert.equal(saved.theme, "dark");
+  assert.deepEqual(saved.mcp, { keep: true });
+  const artifacts = await readFile(path.join(root, "adapter-state/openscience-config/manifest.json"), "utf8") + await readFile(path.join(root, "adapter-state/openscience-config/original.bak"), "utf8");
+  assert.ok(!artifacts.includes("vendor-secret"));
+});
+
+test("companion returns actionable discovery, intent, and write-conflict statuses", async () => {
+  assert.equal(connectOpenScience({ version: 9, agent: "openscience" }, { profile: "desktop" }).status, "malformed");
+  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "remote" }).status, "unsupported");
+  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "desktop", desktopRoot: tempRoot("missing") }).status, "missing");
+  const first = tempRoot("ambiguous-a"), second = tempRoot("ambiguous-b");
+  await runtimeFixture(first); await runtimeFixture(second);
+  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "desktop", candidateRoots: [first, second] }).status, "ambiguous");
+  const root = tempRoot("conflict");
+  await runtimeFixture(root, { config: "{ broken" });
+  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "desktop", desktopRoot: root }).status, "malformed");
+  const conflictRoot = tempRoot("write-conflict"); await runtimeFixture(conflictRoot);
+  const conflictState = path.join(conflictRoot, "state", "openscience-config");
+  await mkdir(conflictState, { recursive: true });
+  await writeFile(path.join(conflictState, "lock"), "held");
+  assert.equal(connectOpenScience(connect(fixture), { profile: "desktop", desktopRoot: conflictRoot, stateDir: path.join(conflictRoot, "state") }).status, "conflict");
+});
+
+test("does not persist descriptor values outside the supported contract", async () => {
+  const root = tempRoot("secret-boundary"); await runtimeFixture(root);
+  const contaminated = connect({ ...fixture, vendorCredential: "vendor-secret" });
+  const result = connectOpenScience(contaminated, { profile: "desktop", desktopRoot: root, stateDir: path.join(root, "state") });
+  assert.equal(result.status, "connected");
+  const configFile = path.join(root, "runtime/xdg-config/opencode/opencode.json");
+  const text = await readFile(configFile, "utf8");
+  assert.ok(!text.includes("vendor-secret"));
+  assert.equal(JSON.parse(text).provider.magpie.options.apiKey, fixture.gateway.key);
+});
 
 test("registers a model-aware Open Science agent descriptor", () => {
   assert.deepEqual(agent, {
