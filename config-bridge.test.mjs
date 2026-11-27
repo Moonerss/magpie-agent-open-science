@@ -30,6 +30,16 @@ test("connects JSONC with owned provider and preserves unrelated settings with o
   assert.equal(await readFile(path.join(ctx.root, "state", "openscience-config", "original.bak"), "utf8"), config());
 });
 
+test("restores a pre-existing model when its ID overlaps the managed catalog", async () => {
+  const source = config().replace('"other":{"options":{"apiKey":"user"}}', '"other":{"options":{"apiKey":"user"}},"magpie":{"npm":"user-provider","options":{"baseURL":"https://user.invalid","apiKey":"user-key"},"models":{"routing/research":{"name":"User research","options":{"temperature":0.2}}}}');
+  const ctx = await setup(source);
+  ctx.bridge.connect(intent);
+  ctx.bridge.update({ ...intent, models: [{ id: "routing/research", name: "Updated research" }] });
+  ctx.bridge.disconnect();
+  const restored = await parse(ctx.configFile);
+  assert.deepEqual(restored.provider.magpie, { npm: "user-provider", options: { baseURL: "https://user.invalid", apiKey: "user-key" }, models: { "routing/research": { name: "User research", options: { temperature: 0.2 } } } });
+});
+
 test("updates models then merged disconnect restores only owned fields", async () => {
   const ctx = await setup(config());
   ctx.bridge.connect(intent);

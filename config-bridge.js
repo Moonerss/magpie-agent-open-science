@@ -171,9 +171,9 @@ export class ConfigBridge {
         for (const key of OWNED_DEFAULT) if (next[key] === owned.expected.defaults[key]) {
           const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
         } else if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`)) throw new Error("Managed default conflict");
-        const restoredProvider = owned.original.providerPresent ? { ...owned.original.provider } : {};
-        if (owned.original.providerPresent && Object.keys(extraModels).length) restoredProvider.models = { ...(owned.original.provider.models ?? {}), ...extraModels };
-        for (const id of expectedModelIds) if (id !== "__proto__") delete restoredProvider.models?.[id];
+        const restoredProvider = owned.original.providerPresent ? structuredClone(owned.original.provider) : {};
+        if (owned.original.providerPresent && Object.keys(extraModels).length) restoredProvider.models = { ...(restoredProvider.models ?? {}), ...extraModels };
+        for (const id of expectedModelIds) if (id !== "__proto__" && !own(owned.original.provider?.models ?? {}, id)) delete restoredProvider.models?.[id];
         if (owned.original.providerPresent) next.provider[PROVIDER] = restoredProvider;
         else delete next.provider[PROVIDER];
         if (Object.keys(next.provider).length === 0) delete next.provider;
