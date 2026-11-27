@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { discoverRuntime, resolveDesktopRoot } from "./runtime-discovery.js";
+import { ConfigBridge } from "./config-bridge.js";
 import { agent, connect } from "./openscience.agent.js";
 import pkg from "./package.json" with { type: "json" };
 import registry from "./registry.json" with { type: "json" };

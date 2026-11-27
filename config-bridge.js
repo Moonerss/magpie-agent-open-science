@@ -1,0 +1,172 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+
+const PROVIDER = "magpie";
+const OWNED_DEFAULT = ["model", "small_model"];
+const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
+
+function parseJsonc(source) {
+  let clean = source.replace(/^﻿/, "");
+  let out = "", quoted = false, escaped = false;
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean[i], n = clean[i + 1];
+    if (quoted) { out += c; if (escaped) escaped = false; else if (c === "\\") escaped = true; else if (c === '"') quoted = false; }
+    else if (c === '"') { quoted = true; out += c; }
+    else if (c === "/" && n === "/") { while (i < clean.length && clean[i] !== "\n") i++; out += "\n"; }
+    else if (c === "/" && n === "*") { i += 2; while (i < clean.length && !(clean[i] === "*" && clean[i + 1] === "/")) i++; i++; }
+    else out += c;
+  }
+  return JSON.parse(out.replace(/,\s*([}\]])/g, "$1"));
+}
+
+function readConfig(file) {
+  const stat = fs.lstatSync(file);
+  if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("Unsafe config target");
+  const bytes = fs.readFileSync(file);
+  const config = parseJsonc(bytes.toString("utf8"));
+  if (!config || Array.isArray(config) || typeof config !== "object" || config.$schema !== "https://opencode.ai/config.json") throw new Error("Unsupported OpenCode config schema");
+  return { bytes, config, fingerprint: hash(bytes) };
+}
+
+function safeKey(value) { return typeof value === "string" && value.length > 0 && !/[\\\0]/.test(value); }
+function artifactPaths(file) {
+  const dir = path.join(path.dirname(file), ".magpie-openscience");
+  return { dir, manifest: path.join(dir, "manifest.json"), journal: path.join(dir, "journal.json"), backup: path.join(dir, "original.bak"), lock: path.join(dir, "lock") };
+}
+function writeDurable(file, bytes) {
+  const fd = fs.openSync(file, "wx", 0o600);
+  try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+function atomicWrite(file, bytes) {
+  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomUUID()}.tmp`);
+  const fd = fs.openSync(temp, "wx", 0o600);
+  try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  try { fs.renameSync(temp, file); } catch (error) { try { fs.unlinkSync(temp); } catch {} throw error; }
+}
+function readManifest(file) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); }
+  catch (error) { if (error.code === "ENOENT") return null; throw new Error("Malformed ownership manifest; refusing mutation"); }
+}
+function mergeIntent(config, intent, manifest) {
+  if (!intent || !intent.gateway || typeof intent.gateway.v1 !== "string" || typeof intent.gateway.key !== "string") throw new Error("Valid Magpie gateway intent required");
+  const provider = config.provider ?? (config.provider = {});
+  const prior = manifest?.owned ?? {};
+  const expected = prior.expected ?? {};
+  const current = provider[PROVIDER];
+  if (manifest && JSON.stringify(current) !== JSON.stringify(expected.provider)) throw new Error("Managed provider conflict");
+  const original = prior.original ?? { providerPresent: own(provider, PROVIDER), provider: current, defaults: {} };
+  const modelMap = {};
+  for (const entry of intent.models ?? []) {
+    if (!entry || !safeKey(entry.id)) throw new Error("Unsupported model entry");
+    const model = {};
+    for (const key of ["name", "context", "ref", "rate", "rateWas"]) if (entry[key] !== undefined) model[key] = entry[key];
+    modelMap[entry.id ?? entry.value] = model;
+  }
+  const targetModel = intent.model;
+  if (targetModel !== undefined && typeof targetModel !== "string") throw new Error("Invalid selected model");
+  const models = { ...(current?.models ?? {}), ...modelMap };
+  if (targetModel && !own(models, targetModel)) models[targetModel] = {};
+  const nextProvider = {
+    ...(current ?? {}), npm: "@ai-sdk/openai-compatible", options: { ...(current?.options ?? {}), baseURL: intent.gateway.v1, apiKey: intent.gateway.key }, models,
+  };
+  const next = structuredClone(config);
+  next.provider ??= {};
+  next.provider[PROVIDER] = nextProvider;
+  const originalDefaults = original.defaults;
+  const defaults = {};
+  if (!manifest) for (const key of OWNED_DEFAULT) originalDefaults[key] = { present: own(next, key), value: next[key] };
+  for (const key of OWNED_DEFAULT) {
+    if (key === "model" && targetModel && (!manifest || next[key] === expected.defaults?.[key])) next[key] = `${PROVIDER}/${targetModel}`;
+    defaults[key] = next[key];
+  }
+  const newManifest = { version: 1, target: path.resolve(intent.configFile), fingerprint: hash(Buffer.from(JSON.stringify(next))), owned: { original, expected: { provider: nextProvider, defaults }, models: Object.keys(modelMap) } };
+  return { next, manifest: newManifest };
+}
+
+export class ConfigBridge {
+  constructor({ configFile, stateDir } = {}) {
+    if (!configFile || !stateDir) throw new Error("configFile and stateDir are required");
+    this.configFile = path.resolve(configFile);
+    this.paths = artifactPaths(this.configFile);
+    this.stateDir = path.resolve(stateDir);
+    this.paths.dir = path.join(this.stateDir, "openscience-config");
+    this.paths.manifest = path.join(this.paths.dir, "manifest.json");
+    this.paths.journal = path.join(this.paths.dir, "journal.json");
+    this.paths.backup = path.join(this.paths.dir, "original.bak");
+    this.paths.lock = path.join(this.paths.dir, "lock");
+  }
+
+  connect(intent) { return this.#mutate(intent, false); }
+  update(intent) { return this.#mutate(intent, false); }
+  disconnect() { return this.#mutate(null, true); }
+
+  recover() {
+    const journal = this.#readJournal();
+    if (!journal) return { status: "clean" };
+    const current = readConfig(this.configFile);
+    if (current.fingerprint === journal.afterFingerprint) {
+      fs.unlinkSync(this.paths.journal);
+      return { status: "completed" };
+    }
+    if (current.fingerprint !== journal.beforeFingerprint) throw new Error("Recovery conflict; journal and backup retained");
+    atomicWrite(this.configFile, Buffer.from(journal.afterBytes, "base64"));
+    fs.unlinkSync(this.paths.journal);
+    return { status: "completed" };
+  }
+
+  #readJournal() { try { return JSON.parse(fs.readFileSync(this.paths.journal, "utf8")); } catch (error) { if (error.code === "ENOENT") return null; throw new Error("Malformed journal; refusing mutation"); } }
+  #mutate(intent, disconnect) {
+    fs.mkdirSync(this.paths.dir, { recursive: true, mode: 0o700 });
+    let lockFd;
+    try { lockFd = fs.openSync(this.paths.lock, "wx", 0o600); }
+    catch { throw new Error("Configuration bridge is locked"); }
+    try {
+      if (this.#readJournal()) throw new Error("Pending journal requires recover() before mutation");
+      const before = readConfig(this.configFile);
+      const manifest = readManifest(this.paths.manifest);
+      if (manifest && manifest.target !== this.configFile) throw new Error("Manifest target mismatch");
+      if (disconnect) {
+        if (!manifest) return { status: "disconnected", changed: false };
+        const next = structuredClone(before.config);
+        const owned = manifest.owned;
+        if (JSON.stringify(next.provider?.[PROVIDER]) !== JSON.stringify(owned.expected.provider)) throw new Error("Managed provider conflict");
+        for (const key of OWNED_DEFAULT) if (next[key] === owned.expected.defaults[key]) {
+          const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
+        } else if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`)) throw new Error("Managed default conflict");
+        if (owned.original.providerPresent) next.provider[PROVIDER] = owned.original.provider; else delete next.provider[PROVIDER];
+        if (Object.keys(next.provider).length === 0) delete next.provider;
+        this.#commit(before, next, null);
+        try { fs.unlinkSync(this.paths.manifest); } catch {}
+        return { status: "disconnected", changed: true };
+      }
+      if (manifest && before.fingerprint !== manifest.owned.expectedFingerprint) {
+        // A valid model selection in the managed provider is tolerated only by explicit comparison below.
+        if (JSON.stringify(before.config.provider?.[PROVIDER]) !== JSON.stringify(manifest.owned.expected.provider)) throw new Error("Configuration drift or concurrent edit");
+      }
+      if (!manifest) {
+        try { writeDurable(this.paths.backup, before.bytes); } catch (error) { if (error.code !== "EEXIST") throw error; }
+      }
+      const { next, manifest: updated } = mergeIntent(before.config, { ...intent, configFile: this.configFile }, manifest);
+      updated.owned.expectedFingerprint = hash(Buffer.from(JSON.stringify(next)));
+      this.#commit(before, next, updated);
+      return { status: manifest ? "updated" : "connected", changed: true, backup: this.paths.backup };
+    } finally { try { fs.closeSync(lockFd); } catch {} try { fs.unlinkSync(this.paths.lock); } catch {} }
+  }
+  #commit(before, next, manifest) {
+    const latest = readConfig(this.configFile);
+    if (latest.fingerprint !== before.fingerprint) throw new Error("Concurrent configuration edit detected");
+    const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
+    const journal = { version: 1, beforeFingerprint: before.fingerprint, afterFingerprint: hash(bytes), afterBytes: bytes.toString("base64") };
+    const journalBytes = Buffer.from(JSON.stringify(journal));
+    try { const fd = fs.openSync(this.paths.journal, "wx", 0o600); fs.writeFileSync(fd, journalBytes); fs.fsyncSync(fd); fs.closeSync(fd); }
+    catch (error) { throw new Error(`Cannot create durable journal: ${error.message}`); }
+    try {
+      atomicWrite(this.configFile, bytes);
+      if (manifest) atomicWrite(this.paths.manifest, Buffer.from(JSON.stringify(manifest, null, 2)));
+      else { try { fs.unlinkSync(this.paths.manifest); } catch {} }
+      fs.unlinkSync(this.paths.journal);
+    } catch (error) { throw new Error(`Configuration write interrupted; run recover(): ${error.message}`); }
+  }
+}
