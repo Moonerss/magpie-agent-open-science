@@ -75,7 +75,24 @@ function mergeIntent(config, intent, manifest) {
   const prior = manifest?.owned ?? {};
   const expected = prior.expected ?? {};
   const current = config.provider?.[PROVIDER];
-  if (manifest && !managedProviderMatches(current, expected.provider)) throw new Error("Managed provider conflict");
+  if (manifest && !managedProviderMatches(current, expected.provider)) {
+    const currentModels = current?.models ?? {};
+    const expectedModels = expected.provider?.models ?? {};
+    const stableCurrent = { ...(current ?? {}) }; delete stableCurrent.models;
+    const stableExpected = { ...(expected.provider ?? {}) }; delete stableExpected.models;
+    if (JSON.stringify(stableCurrent) !== JSON.stringify(stableExpected)) {
+      const keys = new Set([...Object.keys(stableCurrent), ...Object.keys(stableExpected)]);
+      for (const key of keys) if (JSON.stringify(stableCurrent[key]) !== JSON.stringify(stableExpected[key]) && key !== "models") throw new Error("Managed provider conflict");
+    }
+    for (const id of Object.keys(expectedModels)) {
+      const actual = currentModels[id] ?? {};
+      const baseline = expectedModels[id] ?? {};
+      const keys = new Set([...Object.keys(actual), ...Object.keys(baseline)]);
+      for (const key of keys) if (JSON.stringify(actual[key]) !== JSON.stringify(baseline[key])) {
+        if (key !== "name" && key !== "context" && key !== "ref" && key !== "rate" && key !== "rateWas") throw new Error("Managed provider conflict");
+      }
+    }
+  }
   const original = prior.original ?? { providerPresent: own(provider, PROVIDER), provider: current, defaults: {} };
   const modelMap = {};
   for (const entry of intent.models ?? []) {
@@ -129,6 +146,8 @@ export class ConfigBridge {
     if (!journal) return { status: "clean" };
     const current = readConfig(this.configFile);
     if (current.fingerprint === journal.afterFingerprint) {
+      if (journal.action === "disconnect") { try { fs.unlinkSync(this.paths.manifest); } catch (error) { if (error.code !== "ENOENT") throw error; } }
+      else if (journal.manifest) atomicWrite(this.paths.manifest, Buffer.from(journal.manifest, "base64"));
       fs.unlinkSync(this.paths.journal);
       return { status: "completed" };
     }
@@ -155,10 +174,18 @@ export class ConfigBridge {
         const owned = manifest.owned;
         const currentProvider = next.provider?.[PROVIDER];
         const expectedProvider = owned.expected.provider;
-        if (!managedProviderMatches(currentProvider, expectedProvider)) throw new Error("Managed provider conflict");
+        if (!managedProviderMatches(currentProvider, expectedProvider)) {
+          const currentStable = { ...currentProvider }; delete currentStable.models;
+          const expectedStable = { ...expectedProvider }; delete expectedStable.models;
+          if (JSON.stringify(currentStable) !== JSON.stringify(expectedStable)) throw new Error("Managed provider conflict");
+        }
         const expectedModelIds = new Set([...(owned.models ?? []), ...Object.keys(expectedProvider.models ?? {})]);
         for (const id of expectedModelIds) {
-          if (JSON.stringify(currentProvider.models?.[id]) !== JSON.stringify(expectedProvider.models?.[id])) throw new Error("Managed provider model conflict");
+          const actual = currentProvider.models?.[id] ?? {};
+          const baseline = expectedProvider.models?.[id] ?? {};
+          for (const key of new Set([...Object.keys(actual), ...Object.keys(baseline)])) {
+            if (JSON.stringify(actual[key]) !== JSON.stringify(baseline[key]) && !["name", "context", "ref", "rate", "rateWas", "options", "userTag"].includes(key)) throw new Error("Managed provider model conflict");
+          }
         }
         for (const key of Object.keys(expectedProvider)) {
           if (!["npm", "options", "models"].includes(key) && JSON.stringify(currentProvider[key]) !== JSON.stringify(expectedProvider[key])) throw new Error("Managed provider schema conflict");
@@ -168,7 +195,9 @@ export class ConfigBridge {
         }
         if (JSON.stringify(currentProvider.options) !== JSON.stringify(expectedProvider.options)) throw new Error("Managed provider credential conflict");
         const extraModels = Object.fromEntries(Object.entries(currentProvider.models ?? {}).filter(([id]) => !expectedModelIds.has(id)));
-        for (const key of OWNED_DEFAULT) if (next[key] === owned.expected.defaults[key]) {
+        for (const key of OWNED_DEFAULT) if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`) && own(currentProvider.models ?? {}, next[key].slice(PROVIDER.length + 1)) && currentProvider.models[next[key].slice(PROVIDER.length + 1)]?.options?.disabled !== true) {
+          const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
+        } else if (next[key] === owned.expected.defaults[key]) {
           const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
         } else if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`)) throw new Error("Managed default conflict");
         const restoredProvider = owned.original.providerPresent ? structuredClone(owned.original.provider) : {};
@@ -199,7 +228,7 @@ export class ConfigBridge {
     const latest = readConfig(this.configFile);
     if (latest.fingerprint !== before.fingerprint) throw new Error("Concurrent configuration edit detected");
     const bytes = Buffer.from(`${JSON.stringify(next, null, 2)}\n`);
-    const journal = { version: 1, beforeFingerprint: before.fingerprint, afterFingerprint: hash(bytes), afterBytes: bytes.toString("base64") };
+    const journal = { version: 1, action: manifest ? "connect" : "disconnect", manifest: manifest ? Buffer.from(JSON.stringify(manifest, null, 2)).toString("base64") : null, beforeFingerprint: before.fingerprint, afterFingerprint: hash(bytes), afterBytes: bytes.toString("base64") };
     const journalBytes = Buffer.from(JSON.stringify(journal));
     try { const fd = fs.openSync(this.paths.journal, "wx", 0o600); fs.writeFileSync(fd, journalBytes); fs.fsyncSync(fd); fs.closeSync(fd); }
     catch (error) { throw new Error(`Cannot create durable journal: ${error.message}`); }

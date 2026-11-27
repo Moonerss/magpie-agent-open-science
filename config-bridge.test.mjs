@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, lstat, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import crypto from "node:crypto";
 import { test } from "node:test";
 import { ConfigBridge } from "./config-bridge.js";
 
+const createHash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const setup = async (source) => {
   const root = await mkdtemp(path.join(tmpdir(), "openscience-bridge-"));
   const configFile = path.join(root, "opencode.jsonc");
@@ -94,6 +96,27 @@ test("accepts an in-app choice among managed models through update and disconnec
   assert.equal(await readFile(path.join(ctx.root, "state", "openscience-config", "manifest.json"), "utf8").then(() => "present", () => "removed"), "removed");
 });
 
+test("disconnect restores original default after a valid in-app choice of any enabled managed model", async () => {
+  const ctx = await setup(config());
+  ctx.bridge.connect({ ...intent, models: [...intent.models, { id: "routing/second", name: "Second" }] });
+  const chosen = await parse(ctx.configFile);
+  chosen.model = "magpie/routing/second";
+  await writeFile(ctx.configFile, JSON.stringify(chosen));
+  ctx.bridge.disconnect();
+  assert.equal((await parse(ctx.configFile)).model, undefined);
+});
+
+test("disconnect keeps user edits to unrelated fields on a managed model", async () => {
+  const ctx = await setup(config()); ctx.bridge.connect(intent);
+  const edited = await parse(ctx.configFile);
+  edited.provider.magpie.models["routing/research"].options = { temperature: 0.4 };
+  edited.provider.magpie.models["routing/research"].userTag = "favorite";
+  await writeFile(ctx.configFile, JSON.stringify(edited));
+  ctx.bridge.disconnect();
+  const restored = await parse(ctx.configFile);
+  assert.equal(restored.provider.magpie, undefined);
+});
+
 test("rejects endpoint, protocol and credential ownership changes without deleting recovery artifacts", async () => {
   for (const mutate of [
     (provider) => { provider.options.baseURL = "https://other.invalid"; },
@@ -129,6 +152,20 @@ test("malformed targets fail closed and journal conflicts retain recovery materi
   assert.throws(() => ctx.bridge.update(intent), /recover\(\)/);
   assert.throws(() => ctx.bridge.recover(), /Recovery conflict/);
   assert.ok(await readFile(journal));
+});
+
+test("recover finishes disconnect cleanup when config replacement completed before interruption", async () => {
+  const ctx = await setup(config()); ctx.bridge.connect(intent);
+  const state = path.join(ctx.root, "state", "openscience-config");
+  const manifest = JSON.parse(await readFile(path.join(state, "manifest.json"), "utf8"));
+  const current = await parse(ctx.configFile);
+  const afterBytes = Buffer.from(JSON.stringify(current));
+  await writeFile(ctx.configFile, afterBytes);
+  await rm(path.join(state, "manifest.json"));
+  await writeFile(path.join(state, "journal.json"), JSON.stringify({ version: 1, action: "disconnect", beforeFingerprint: "before", afterFingerprint: createHash(afterBytes), afterBytes: afterBytes.toString("base64"), manifest: Buffer.from(JSON.stringify(manifest)).toString("base64") }));
+  assert.equal(ctx.bridge.recover().status, "completed");
+  await assert.rejects(readFile(path.join(state, "manifest.json")), { code: "ENOENT" });
+  await assert.rejects(readFile(path.join(state, "journal.json")), { code: "ENOENT" });
 });
 
 test("rejects symlinked config targets", async () => {
