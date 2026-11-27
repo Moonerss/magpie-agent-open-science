@@ -146,7 +146,21 @@ export class ConfigBridge {
         if (!manifest) return { status: "disconnected", changed: false };
         const next = structuredClone(before.config);
         const owned = manifest.owned;
-        if (JSON.stringify(next.provider?.[PROVIDER]) !== JSON.stringify(owned.expected.provider)) throw new Error("Managed provider conflict");
+        const currentProvider = next.provider?.[PROVIDER];
+        const expectedProvider = owned.expected.provider;
+        if (!managedProviderMatches(currentProvider, expectedProvider)) throw new Error("Managed provider conflict");
+        const expectedModelIds = new Set([...(owned.models ?? []), ...Object.keys(expectedProvider.models ?? {})]);
+        for (const id of expectedModelIds) {
+          if (JSON.stringify(currentProvider.models?.[id]) !== JSON.stringify(expectedProvider.models?.[id])) throw new Error("Managed provider model conflict");
+        }
+        for (const key of Object.keys(expectedProvider)) {
+          if (!["npm", "options", "models"].includes(key) && JSON.stringify(currentProvider[key]) !== JSON.stringify(expectedProvider[key])) throw new Error("Managed provider schema conflict");
+        }
+        for (const key of Object.keys(currentProvider)) {
+          if (!["npm", "options", "models", ...Object.keys(expectedProvider).filter((item) => !["npm", "options", "models"].includes(item))].includes(key)) throw new Error("Managed provider schema conflict");
+        }
+        if (JSON.stringify(currentProvider.options) !== JSON.stringify(expectedProvider.options)) throw new Error("Managed provider credential conflict");
+        const extraModels = Object.fromEntries(Object.entries(currentProvider.models ?? {}).filter(([id]) => !expectedModelIds.has(id)));
         for (const key of OWNED_DEFAULT) if (next[key] === owned.expected.defaults[key]) {
           const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
         } else if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`)) throw new Error("Managed default conflict");
