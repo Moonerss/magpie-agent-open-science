@@ -46,6 +46,7 @@ test("updates models then merged disconnect restores only owned fields", async (
   assert.equal(restored.theme, "light"); assert.deepEqual(restored.mcp, { keep: true, changed: true });
 });
 
+<<<<<<< HEAD
 test("preserves exact route IDs and only maps metadata supplied by the descriptor contract", async () => {
   const ctx = await setup(config());
   ctx.bridge.connect({ ...intent, model: "routing/group/model", models: [{ id: "routing/group/model", name: "Known", context: 32000, ref: "reasoning", rate: 1, rateWas: 2, output: 9000, modalities: ["text", "image"], pricing: { input: 1 } }, { id: "routing/unknown", mystery: true }] });
@@ -68,6 +69,37 @@ test("keeps a valid in-app selection during catalog updates and preserves remove
   assert.equal(updated.provider.magpie.models["routing/research"].name, "Research v2");
   assert.equal(updated.provider.magpie.models["routing/second"].name, "Second");
   assert.equal(updated.provider.magpie.models["routing/second"].options.disabled, true);
+});
+
+test("accepts an in-app choice among managed models through update and disconnect", async () => {
+  const ctx = await setup(config());
+  ctx.bridge.connect({ ...intent, models: [...intent.models, { id: "routing/second", name: "Second" }] });
+  const chosen = await parse(ctx.configFile);
+  chosen.model = "magpie/routing/second";
+  await writeFile(ctx.configFile, JSON.stringify(chosen));
+  assert.equal(ctx.bridge.update(intent).status, "updated");
+  assert.equal((await parse(ctx.configFile)).model, "magpie/routing/second");
+  assert.equal(ctx.bridge.disconnect().status, "disconnected");
+  assert.equal((await parse(ctx.configFile)).model, undefined);
+  assert.equal(await readFile(path.join(ctx.root, "state", "openscience-config", "manifest.json"), "utf8").then(() => "present", () => "removed"), "removed");
+});
+
+test("rejects endpoint, protocol and credential ownership changes without deleting recovery artifacts", async () => {
+  for (const mutate of [
+    (provider) => { provider.options.baseURL = "https://other.invalid"; },
+    (provider) => { provider.npm = "other-provider"; },
+    (provider) => { provider.options.apiKey = "user-owned"; },
+  ]) {
+    const ctx = await setup(config()); ctx.bridge.connect(intent);
+    const edited = await parse(ctx.configFile); mutate(edited.provider.magpie);
+    await writeFile(ctx.configFile, JSON.stringify(edited));
+    assert.throws(() => ctx.bridge.disconnect(), /conflict/i);
+    const state = path.join(ctx.root, "state", "openscience-config");
+    assert.ok(await readFile(path.join(state, "manifest.json")));
+    assert.ok(await readFile(path.join(state, "original.bak")));
+    assert.equal((await parse(ctx.configFile)).provider.magpie.options.apiKey, edited.provider.magpie.options.apiKey);
+  }
+});
 });
 
 test("rejects managed provider drift and preserves recovery data", async () => {

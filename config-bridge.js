@@ -62,6 +62,13 @@ function readManifest(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); }
   catch (error) { if (error.code === "ENOENT") return null; throw new Error("Malformed ownership manifest; refusing mutation"); }
 }
+function sameManagedWiring(current, expected) {
+  if (!current || !expected) return current === expected;
+  return current.npm === expected.npm
+    && current.options?.baseURL === expected.options?.baseURL
+    && current.options?.apiKey === expected.options?.apiKey;
+}
+
 function mergeIntent(config, intent, manifest) {
   if (!intent || !intent.gateway || typeof intent.gateway.v1 !== "string" || typeof intent.gateway.key !== "string") throw new Error("Valid Magpie gateway intent required");
   const provider = config.provider ?? (config.provider = {});
@@ -164,15 +171,20 @@ export class ConfigBridge {
         for (const key of OWNED_DEFAULT) if (next[key] === owned.expected.defaults[key]) {
           const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
         } else if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`)) throw new Error("Managed default conflict");
-        if (owned.original.providerPresent) next.provider[PROVIDER] = owned.original.provider; else delete next.provider[PROVIDER];
+        const restoredProvider = owned.original.providerPresent ? { ...owned.original.provider } : {};
+        if (owned.original.providerPresent && Object.keys(extraModels).length) restoredProvider.models = { ...(owned.original.provider.models ?? {}), ...extraModels };
+        for (const id of expectedModelIds) if (id !== "__proto__") delete restoredProvider.models?.[id];
+        if (owned.original.providerPresent) next.provider[PROVIDER] = restoredProvider;
+        else delete next.provider[PROVIDER];
         if (Object.keys(next.provider).length === 0) delete next.provider;
         this.#commit(before, next, null);
         try { fs.unlinkSync(this.paths.manifest); } catch {}
         return { status: "disconnected", changed: true };
       }
       if (manifest && before.fingerprint !== manifest.owned.expectedFingerprint) {
-        // A valid model selection in the managed provider is tolerated only by explicit comparison below.
-        if (JSON.stringify(before.config.provider?.[PROVIDER]) !== JSON.stringify(manifest.owned.expected.provider) && !managedProviderMatches(before.config.provider?.[PROVIDER], manifest.owned.expected.provider)) throw new Error("Configuration drift or concurrent edit");
+        const provider = before.config.provider?.[PROVIDER];
+        const allowedModel = typeof before.config.model === "string" && before.config.model.startsWith(`${PROVIDER}/`) && own(provider?.models ?? {}, before.config.model.slice(PROVIDER.length + 1));
+        if (!managedProviderMatches(provider, manifest.owned.expected.provider) || !allowedModel) throw new Error("Configuration drift or concurrent edit");
       }
       if (!manifest) {
         try { writeDurable(this.paths.backup, before.bytes); } catch (error) { if (error.code !== "EEXIST") throw error; }
