@@ -106,15 +106,17 @@ test("disconnect restores original default after a valid in-app choice of any en
   assert.equal((await parse(ctx.configFile)).model, undefined);
 });
 
-test("disconnect keeps user edits to unrelated fields on a managed model", async () => {
-  const ctx = await setup(config()); ctx.bridge.connect(intent);
+test("disconnect preserves user edits to managed-model metadata", async () => {
+  const source = config().replace('"other":{"options":{"apiKey":"user"}}', '"other":{"options":{"apiKey":"user"}},"magpie":{"npm":"user-provider","options":{"baseURL":"https://user.invalid","apiKey":"user-key"},"models":{"routing/research":{"name":"Original name","options":{"temperature":0.2}}}}');
+  const ctx = await setup(source); ctx.bridge.connect(intent);
   const edited = await parse(ctx.configFile);
   edited.provider.magpie.models["routing/research"].options = { temperature: 0.4 };
   edited.provider.magpie.models["routing/research"].userTag = "favorite";
+  edited.provider.magpie.models["routing/research"].name = "My research";
   await writeFile(ctx.configFile, JSON.stringify(edited));
   ctx.bridge.disconnect();
   const restored = await parse(ctx.configFile);
-  assert.equal(restored.provider.magpie, undefined);
+  assert.deepEqual(restored.provider.magpie.models["routing/research"], { name: "Original name", options: { temperature: 0.4 }, userTag: "favorite" });
 });
 
 test("rejects endpoint, protocol and credential ownership changes without deleting recovery artifacts", async () => {
@@ -154,18 +156,25 @@ test("malformed targets fail closed and journal conflicts retain recovery materi
   assert.ok(await readFile(journal));
 });
 
-test("recover finishes disconnect cleanup when config replacement completed before interruption", async () => {
-  const ctx = await setup(config()); ctx.bridge.connect(intent);
-  const state = path.join(ctx.root, "state", "openscience-config");
-  const manifest = JSON.parse(await readFile(path.join(state, "manifest.json"), "utf8"));
-  const current = await parse(ctx.configFile);
-  const afterBytes = Buffer.from(JSON.stringify(current));
-  await writeFile(ctx.configFile, afterBytes);
-  await rm(path.join(state, "manifest.json"));
-  await writeFile(path.join(state, "journal.json"), JSON.stringify({ version: 1, action: "disconnect", beforeFingerprint: "before", afterFingerprint: createHash(afterBytes), afterBytes: afterBytes.toString("base64"), manifest: Buffer.from(JSON.stringify(manifest)).toString("base64") }));
-  assert.equal(ctx.bridge.recover().status, "completed");
-  await assert.rejects(readFile(path.join(state, "manifest.json")), { code: "ENOENT" });
-  await assert.rejects(readFile(path.join(state, "journal.json")), { code: "ENOENT" });
+test("recover finishes disconnect cleanup before and after config replacement then permits reconnect", async () => {
+  for (const replaced of [false, true]) {
+    const ctx = await setup(config()); ctx.bridge.connect(intent);
+    const state = path.join(ctx.root, "state", "openscience-config");
+    const manifestBytes = await readFile(path.join(state, "manifest.json"));
+    const beforeBytes = await readFile(ctx.configFile);
+    const beforeConfig = await parse(ctx.configFile);
+    delete beforeConfig.provider.magpie; delete beforeConfig.model;
+    if (Object.keys(beforeConfig.provider).length === 0) delete beforeConfig.provider;
+    const afterBytes = Buffer.from(JSON.stringify(beforeConfig, null, 2));
+    const beforeFingerprint = createHash(beforeBytes);
+    if (replaced) await writeFile(ctx.configFile, afterBytes);
+    await writeFile(path.join(state, "journal.json"), JSON.stringify({ version: 1, action: "disconnect", beforeFingerprint, afterFingerprint: createHash(afterBytes), afterBytes: afterBytes.toString("base64"), manifest: manifestBytes.toString("base64") }));
+    assert.equal(ctx.bridge.recover().status, "completed");
+    await assert.rejects(readFile(path.join(state, "manifest.json")), { code: "ENOENT" });
+    await assert.rejects(readFile(path.join(state, "journal.json")), { code: "ENOENT" });
+    assert.equal(ctx.bridge.disconnect().changed, false);
+    assert.equal(ctx.bridge.connect(intent).status, "connected");
+  }
 });
 
 test("rejects symlinked config targets", async () => {

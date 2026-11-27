@@ -153,6 +153,8 @@ export class ConfigBridge {
     }
     if (current.fingerprint !== journal.beforeFingerprint) throw new Error("Recovery conflict; journal and backup retained");
     atomicWrite(this.configFile, Buffer.from(journal.afterBytes, "base64"));
+    if (journal.action === "disconnect") { try { fs.unlinkSync(this.paths.manifest); } catch (error) { if (error.code !== "ENOENT") throw error; } }
+    else if (journal.manifest) atomicWrite(this.paths.manifest, Buffer.from(journal.manifest, "base64"));
     fs.unlinkSync(this.paths.journal);
     return { status: "completed" };
   }
@@ -201,8 +203,23 @@ export class ConfigBridge {
           const saved = owned.original.defaults[key]; if (saved.present) next[key] = saved.value; else delete next[key];
         } else if (key === "model" && typeof next[key] === "string" && next[key].startsWith(`${PROVIDER}/`)) throw new Error("Managed default conflict");
         const restoredProvider = owned.original.providerPresent ? structuredClone(owned.original.provider) : {};
+        const restoredModels = { ...(restoredProvider.models ?? {}) };
+        for (const id of expectedModelIds) {
+          const originalModel = restoredModels[id];
+          const currentModel = currentProvider.models?.[id];
+          if (originalModel && currentModel) {
+            const preserved = {};
+            for (const key of ["options", "userTag"]) if (currentModel[key] !== undefined && JSON.stringify(currentModel[key]) !== JSON.stringify(expectedProvider.models?.[id]?.[key])) preserved[key] = currentModel[key];
+            restoredModels[id] = { ...originalModel, ...preserved };
+          } else if (!originalModel && currentModel) {
+            const preserved = {};
+            for (const key of ["options", "userTag"]) if (currentModel[key] !== undefined && JSON.stringify(currentModel[key]) !== JSON.stringify(expectedProvider.models?.[id]?.[key])) preserved[key] = currentModel[key];
+            if (Object.keys(preserved).length) restoredModels[id] = preserved;
+            else delete restoredModels[id];
+          }
+        }
+        restoredProvider.models = restoredModels;
         if (owned.original.providerPresent && Object.keys(extraModels).length) restoredProvider.models = { ...(restoredProvider.models ?? {}), ...extraModels };
-        for (const id of expectedModelIds) if (id !== "__proto__" && !own(owned.original.provider?.models ?? {}, id)) delete restoredProvider.models?.[id];
         if (owned.original.providerPresent) next.provider[PROVIDER] = restoredProvider;
         else delete next.provider[PROVIDER];
         if (Object.keys(next.provider).length === 0) delete next.provider;
