@@ -4,13 +4,12 @@
 
 **Blocked by:** 04: Connect Open Science through Magpie.
 
-**Status:** ready-for-agent
+**Status:** resolved (output limits, reasoning variants, modalities and pricing remain unmapped because the supported descriptor contract does not supply them).
 
-- [ ] Prefer catalog and selected model values supplied by the supported Agent contract; `/v1/models` polling is not a required path.
-- [ ] Preserve complete model IDs, including provider/model and routing-group identifiers.
-- [ ] Map known display name, context/output limits, reasoning variants, input/output modalities and pricing; omit unknown values.
-- [ ] Magpie Agents-page model changes update the Open Science default only when the supported contract exposes that control and no conflicting in-app choice would be overwritten.
-- [ ] A valid model selection inside Open Science under the managed provider is accepted as normal behavior.
-- [ ] Managed provider endpoint, protocol, credential ownership or identity changes are reported as drift/conflict.
-- [ ] Removed catalog models remain unavailable or non-selectable; no silent substitution occurs.
-- [ ] Test catalog updates, model switching in both control surfaces, routing groups, removals and managed-provider drift.
+- [x] Prefer catalog and selected model values supplied by the supported Agent contract; `/v1/models` polling is not a required path.
+- [x] Preserve complete model IDs, including provider/model and routing-group identifiers.
+- [x] Map only contract-confirmed display name, context, ref and rate fields; omit unknown values.
+- [x] Magpie-selected model updates do not overwrite a conflicting in-app default; a valid managed-provider model choice is accepted.
+- [x] Managed provider endpoint, protocol, credential ownership or identity changes are reported as drift/conflict.
+- [x] Removed catalog models remain disabled/non-selectable; no silent substitution occurs.
+- [x] Test catalog updates, model switching in both control surfaces, routing groups, removals and managed-provider drift.

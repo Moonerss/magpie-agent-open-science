@@ -46,6 +46,30 @@ test("updates models then merged disconnect restores only owned fields", async (
   assert.equal(restored.theme, "light"); assert.deepEqual(restored.mcp, { keep: true, changed: true });
 });
 
+test("preserves exact route IDs and only maps metadata supplied by the descriptor contract", async () => {
+  const ctx = await setup(config());
+  ctx.bridge.connect({ ...intent, model: "routing/group/model", models: [{ id: "routing/group/model", name: "Known", context: 32000, ref: "reasoning", rate: 1, rateWas: 2, output: 9000, modalities: ["text", "image"], pricing: { input: 1 } }, { id: "routing/unknown", mystery: true }] });
+  const models = (await parse(ctx.configFile)).provider.magpie.models;
+  assert.deepEqual(models["routing/group/model"], { name: "Known", context: 32000, ref: "reasoning", rate: 1, rateWas: 2 });
+  assert.deepEqual(models["routing/unknown"], {});
+  assert.equal((await parse(ctx.configFile)).model, "magpie/routing/group/model");
+});
+
+test("keeps a valid in-app selection during catalog updates and preserves removed models", async () => {
+  const ctx = await setup(config());
+  const initial = { ...intent, models: [{ id: "routing/research", name: "Research" }, { id: "routing/second", name: "Second" }] };
+  ctx.bridge.connect(initial);
+  const userChoice = await parse(ctx.configFile);
+  userChoice.model = "magpie/routing/second";
+  await writeFile(ctx.configFile, JSON.stringify(userChoice));
+  ctx.bridge.update({ ...initial, model: "routing/research", models: [{ id: "routing/research", name: "Research v2" }] });
+  const updated = await parse(ctx.configFile);
+  assert.equal(updated.model, "magpie/routing/second");
+  assert.equal(updated.provider.magpie.models["routing/research"].name, "Research v2");
+  assert.equal(updated.provider.magpie.models["routing/second"].name, "Second");
+  assert.equal(updated.provider.magpie.models["routing/second"].options.disabled, true);
+});
+
 test("rejects managed provider drift and preserves recovery data", async () => {
   const ctx = await setup(config()); ctx.bridge.connect(intent);
   const edited = await parse(ctx.configFile); edited.provider.magpie.options.baseURL = "https://different.invalid";

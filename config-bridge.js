@@ -7,6 +7,19 @@ const OWNED_DEFAULT = ["model", "small_model"];
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const hash = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 
+function managedProviderMatches(current, expected) {
+  if (!current || !expected) return false;
+  const stableCurrent = structuredClone(current);
+  const stableExpected = structuredClone(expected);
+  const currentModels = stableCurrent.models ?? {};
+  const expectedModels = stableExpected.models ?? {};
+  delete stableCurrent.models;
+  delete stableExpected.models;
+  if (JSON.stringify(stableCurrent) !== JSON.stringify(stableExpected)) return false;
+  for (const id of Object.keys(expectedModels)) if (JSON.stringify(currentModels[id]) !== JSON.stringify(expectedModels[id])) return false;
+  return true;
+}
+
 function parseJsonc(source) {
   let clean = source.replace(/^﻿/, "");
   let out = "", quoted = false, escaped = false;
@@ -54,8 +67,8 @@ function mergeIntent(config, intent, manifest) {
   const provider = config.provider ?? (config.provider = {});
   const prior = manifest?.owned ?? {};
   const expected = prior.expected ?? {};
-  const current = provider[PROVIDER];
-  if (manifest && JSON.stringify(current) !== JSON.stringify(expected.provider)) throw new Error("Managed provider conflict");
+  const current = config.provider?.[PROVIDER];
+  if (manifest && !managedProviderMatches(current, expected.provider)) throw new Error("Managed provider conflict");
   const original = prior.original ?? { providerPresent: own(provider, PROVIDER), provider: current, defaults: {} };
   const modelMap = {};
   for (const entry of intent.models ?? []) {
@@ -64,9 +77,11 @@ function mergeIntent(config, intent, manifest) {
     for (const key of ["name", "context", "ref", "rate", "rateWas"]) if (entry[key] !== undefined) model[key] = entry[key];
     modelMap[entry.id ?? entry.value] = model;
   }
+  const models = { ...(current?.models ?? {}) };
+  for (const id of prior.models ?? []) if (!own(modelMap, id)) models[id] = { ...(models[id] ?? {}), options: { ...(models[id]?.options ?? {}), disabled: true } };
+  for (const id of Object.keys(modelMap)) { models[id] = { ...(models[id] ?? {}), ...modelMap[id] }; if (models[id].options?.disabled === true) { const options = { ...models[id].options }; delete options.disabled; if (Object.keys(options).length) models[id].options = options; else delete models[id].options; } }
   const targetModel = intent.model;
   if (targetModel !== undefined && typeof targetModel !== "string") throw new Error("Invalid selected model");
-  const models = { ...(current?.models ?? {}), ...modelMap };
   if (targetModel && !own(models, targetModel)) models[targetModel] = {};
   const nextProvider = {
     ...(current ?? {}), npm: "@ai-sdk/openai-compatible", options: { ...(current?.options ?? {}), baseURL: intent.gateway.v1, apiKey: intent.gateway.key }, models,
@@ -143,7 +158,7 @@ export class ConfigBridge {
       }
       if (manifest && before.fingerprint !== manifest.owned.expectedFingerprint) {
         // A valid model selection in the managed provider is tolerated only by explicit comparison below.
-        if (JSON.stringify(before.config.provider?.[PROVIDER]) !== JSON.stringify(manifest.owned.expected.provider)) throw new Error("Configuration drift or concurrent edit");
+        if (JSON.stringify(before.config.provider?.[PROVIDER]) !== JSON.stringify(manifest.owned.expected.provider) && !managedProviderMatches(before.config.provider?.[PROVIDER], manifest.owned.expected.provider)) throw new Error("Configuration drift or concurrent edit");
       }
       if (!manifest) {
         try { writeDurable(this.paths.backup, before.bytes); } catch (error) { if (error.code !== "EEXIST") throw error; }
