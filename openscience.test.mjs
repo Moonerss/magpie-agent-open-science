@@ -1,81 +1,84 @@
+import assert from "node:assert/strict";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
 import { discoverRuntime, resolveDesktopRoot } from "./runtime-discovery.js";
-
-const runtimeFixture = async (root, files = {}) => {
-  const configDir = `${root}/runtime/xdg-config/opencode`;
-  const dataDir = `${root}/runtime/xdg-data`;
-  await Bun.mkdir(`${configDir}/osd-plugin`, { recursive: true });
-  await Bun.mkdir(dataDir, { recursive: true });
-  await Bun.write(`${configDir}/opencode.json`, files.config ?? '{"$schema":"https://opencode.ai/config.json"}');
-  await Bun.write(`${configDir}/osd-plugin/package.json`, files.marker ?? '{"name":"osd-plugin","version":"0.7.3"}');
-};
-
-test("resolves the platform-specific Desktop data root without touching disk", () => {
-  expect(resolveDesktopRoot({ platform: "win32", appData: "C:/Users/test/AppData/Roaming" })).toBe("C:/Users/test/AppData/Roaming/com.ai4s.workbench");
-  expect(resolveDesktopRoot({ platform: "darwin", home: "/Users/test" })).toBe("/Users/test/Library/Application Support/com.ai4s.workbench");
-  expect(resolveDesktopRoot({ platform: "linux", home: "/home/test" })).toBe("/home/test/.local/share/com.ai4s.workbench");
-  expect(resolveDesktopRoot({ platform: "linux", home: "/home/test", xdgDataHome: "/tmp/data" })).toBe("/tmp/data/com.ai4s.workbench");
-});
-
-test("discovers one verified Desktop runtime and validates its config", async () => {
-  const root = `/tmp/openscience-discovery-${crypto.randomUUID()}`;
-  await runtimeFixture(root);
-  expect(discoverRuntime({ profile: "desktop", platform: "linux", desktopRoot: root })).toMatchObject({
-    status: "ready",
-    profile: "desktop",
-    root,
-    reload: "reopen",
-    configFiles: [`${root}/runtime/xdg-config/opencode/opencode.json`],
-  });
-});
-
-test("resolves explicit server state before OSD_STATE_DIR and never creates it", async () => {
-  const root = `/tmp/openscience-server-${crypto.randomUUID()}`;
-  const envRoot = `/tmp/openscience-env-${crypto.randomUUID()}`;
-  await runtimeFixture(root);
-  expect(discoverRuntime({ profile: "server", stateDir: root, env: { OSD_STATE_DIR: envRoot }, platform: "linux" })).toMatchObject({ status: "ready", profile: "server", root });
-  expect(await Bun.file(`${envRoot}/runtime/xdg-config/opencode/opencode.json`).exists()).toBe(false);
-});
-
-test("does not treat the Desktop root as an unconfigured server state", () => {
-  expect(discoverRuntime({ profile: "server", platform: "linux", home: "/home/test" })).toEqual({ status: "missing", profile: "server", reason: "root" });
-});
-
-test("rejects guessed, malformed, unsupported, and ambiguous candidates distinctly", async () => {
-  const guessed = `/tmp/openscience-guessed-${crypto.randomUUID()}`;
-  const malformed = `/tmp/openscience-malformed-${crypto.randomUUID()}`;
-  const first = `/tmp/openscience-first-${crypto.randomUUID()}`;
-  const second = `/tmp/openscience-second-${crypto.randomUUID()}`;
-  await Bun.mkdir(`${guessed}/runtime/xdg-config/opencode`, { recursive: true });
-  await runtimeFixture(malformed, { config: "{ invalid" });
-  await runtimeFixture(first);
-  await runtimeFixture(second);
-  expect(discoverRuntime({ profile: "desktop", desktopRoot: guessed }).status).toBe("missing");
-  expect(discoverRuntime({ profile: "desktop", desktopRoot: malformed }).status).toBe("malformed");
-  expect(discoverRuntime({ profile: "desktop", candidateRoots: [first, second] }).status).toBe("multiple");
-});
-
-test("validates both JSON and JSONC files when both are consumed", async () => {
-  const root = `/tmp/openscience-both-${crypto.randomUUID()}`;
-  await runtimeFixture(root);
-  await Bun.write(`${root}/runtime/xdg-config/opencode/opencode.jsonc`, '{"$schema":"https://opencode.ai/config.json", // valid comment\n}');
-  expect(discoverRuntime({ profile: "desktop", desktopRoot: root }).status).toBe("ready");
-  await Bun.write(`${root}/runtime/xdg-config/opencode/opencode.jsonc`, "{ broken");
-  expect(discoverRuntime({ profile: "desktop", desktopRoot: root }).status).toBe("malformed");
-});
-import { expect, test } from "bun:test";
 import { agent, connect } from "./openscience.agent.js";
 import pkg from "./package.json" with { type: "json" };
 import registry from "./registry.json" with { type: "json" };
 
-test("registers the descriptor as a community agent package", () => {
-  expect(pkg.magpie.agent).toBe("./openscience.agent.js");
-  expect(registry.plugins).toContainEqual(expect.objectContaining({
-    package: pkg.name,
-    kind: "agent",
-    community: true,
-  }));
+const tempRoot = (prefix) => path.join(tmpdir(), `openscience-${prefix}-${crypto.randomUUID()}`);
+const runtimeFixture = async (root, files = {}) => {
+  const configDir = path.join(root, "runtime", "xdg-config", "opencode");
+  const dataDir = path.join(root, "runtime", "xdg-data");
+  await mkdir(path.join(configDir, "osd-plugin"), { recursive: true });
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(path.join(configDir, "opencode.json"), files.config ?? '{"$schema":"https://opencode.ai/config.json"}');
+  await writeFile(path.join(configDir, "osd-plugin", "package.json"), files.marker ?? '{"name":"osd-plugin","version":"0.7.3"}');
+};
+
+test("resolves the platform-specific Desktop data root without touching disk", () => {
+  assert.equal(resolveDesktopRoot({ platform: "win32", appData: "C:/Users/test/AppData/Roaming" }), "C:/Users/test/AppData/Roaming/com.ai4s.workbench");
+  assert.equal(resolveDesktopRoot({ platform: "darwin", home: "/Users/test" }), "/Users/test/Library/Application Support/com.ai4s.workbench");
+  assert.equal(resolveDesktopRoot({ platform: "linux", home: "/home/test" }), "/home/test/.local/share/com.ai4s.workbench");
+  assert.equal(resolveDesktopRoot({ platform: "linux", home: "/home/test", xdgDataHome: "/tmp/data" }), "/tmp/data/com.ai4s.workbench");
 });
 
+test("discovers one verified Desktop runtime and validates its config", async () => {
+  const root = tempRoot("discovery");
+  await runtimeFixture(root);
+  assert.deepEqual(discoverRuntime({ profile: "desktop", platform: "linux", desktopRoot: root }), {
+    status: "ready",
+    profile: "desktop",
+    root,
+    version: "0.7.3",
+    configFiles: [`${root}/runtime/xdg-config/opencode/opencode.json`],
+    effectiveConfigFile: `${root}/runtime/xdg-config/opencode/opencode.json`,
+    reload: "reopen",
+  });
+});
+
+test("resolves explicit server state before OSD_STATE_DIR and never creates it", async () => {
+  const root = tempRoot("server");
+  const envRoot = tempRoot("env");
+  await runtimeFixture(root);
+  assert.equal(discoverRuntime({ profile: "server", stateDir: root, env: { OSD_STATE_DIR: envRoot }, platform: "linux" }).status, "ready");
+  await assert.rejects(access(path.join(envRoot, "runtime", "xdg-config", "opencode", "opencode.json")));
+});
+
+test("does not treat the Desktop root as an unconfigured server state", () => {
+  assert.deepEqual(discoverRuntime({ profile: "server", platform: "linux", home: "/home/test" }), { status: "missing", profile: "server", reason: "root" });
+});
+
+test("rejects guessed, malformed, unsupported, and ambiguous candidates distinctly", async () => {
+  const guessed = tempRoot("guessed");
+  const malformed = tempRoot("malformed");
+  const first = tempRoot("first");
+  const second = tempRoot("second");
+  await mkdir(path.join(guessed, "runtime", "xdg-config", "opencode"), { recursive: true });
+  await runtimeFixture(malformed, { config: "{ invalid" });
+  await runtimeFixture(first);
+  await runtimeFixture(second);
+  assert.equal(discoverRuntime({ profile: "desktop", desktopRoot: guessed }).status, "missing");
+  assert.equal(discoverRuntime({ profile: "desktop", desktopRoot: malformed }).status, "malformed");
+  assert.equal(discoverRuntime({ profile: "desktop", candidateRoots: [first, second] }).status, "multiple");
+});
+
+test("validates both JSON and JSONC files when both are consumed", async () => {
+  const root = tempRoot("both");
+  await runtimeFixture(root);
+  const jsoncFile = path.join(root, "runtime", "xdg-config", "opencode", "opencode.jsonc");
+  await writeFile(jsoncFile, '{"$schema":"https://opencode.ai/config.json", // valid comment\n}');
+  assert.equal(discoverRuntime({ profile: "desktop", desktopRoot: root }).status, "ready");
+  await writeFile(jsoncFile, "{ broken");
+  assert.equal(discoverRuntime({ profile: "desktop", desktopRoot: root }).status, "malformed");
+});
+
+test("registers the descriptor as a community agent package", () => {
+  assert.equal(pkg.magpie.agent, "./openscience.agent.js");
+  assert.ok(registry.plugins.some((item) => item.package === pkg.name && item.kind === "agent" && item.community === true));
+});
 
 const fixture = {
   gateway: { v1: "http://127.0.0.1:3425/v1", key: "magpie-openscience" },
@@ -88,18 +91,18 @@ const fixture = {
 };
 
 test("registers a model-aware Open Science agent descriptor", () => {
-  expect(agent).toMatchObject({
+  assert.deepEqual(agent, {
     id: "openscience",
     name: "Open Science",
     config: "~/.config/open-science/magpie-connection.json",
     format: "json",
     model: "model",
+    notice: "Reopen Open Science after connecting so its bundled OpenCode runtime reloads the connection.",
   });
-  expect(agent.notice).toContain("Reopen Open Science");
 });
 
 test("translates supported injected values into a versioned companion intent", () => {
-  expect(connect(fixture)).toEqual({
+  assert.deepEqual(connect(fixture), {
     version: 1,
     agent: "openscience",
     gateway: fixture.gateway,
@@ -113,7 +116,7 @@ test("translates supported injected values into a versioned companion intent", (
 });
 
 test("supports lifecycle updates with only the injected selected model", () => {
-  expect(connect({ gateway: fixture.gateway, model: "provider/second" })).toEqual({
+  assert.deepEqual(connect({ gateway: fixture.gateway, model: "provider/second" }), {
     version: 1,
     agent: "openscience",
     gateway: fixture.gateway,
@@ -122,7 +125,7 @@ test("supports lifecycle updates with only the injected selected model", () => {
 });
 
 test("does not invent catalog or agent metadata when Magpie omits them", () => {
-  expect(connect({ gateway: fixture.gateway })).toEqual({
+  assert.deepEqual(connect({ gateway: fixture.gateway }), {
     version: 1,
     agent: "openscience",
     gateway: fixture.gateway,
@@ -130,11 +133,11 @@ test("does not invent catalog or agent metadata when Magpie omits them", () => {
 });
 
 test("rejects absent gateway instead of probing or supplying a default", () => {
-  expect(() => connect({ model: "provider/model" })).toThrow("Magpie gateway supplied");
+  assert.throws(() => connect({ model: "provider/model" }), /Magpie gateway supplied/);
 });
 
 test("has no Node or filesystem dependencies", async () => {
-  const source = await Bun.file(new URL("./openscience.agent.js", import.meta.url)).text();
-  expect(source).not.toMatch(/from ["'](node:|fs|path|os)/);
-  expect(source).not.toMatch(/\b(process|Bun|setTimeout|setInterval|fetch)\b/);
+  const source = await readFile(new URL("./openscience.agent.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /from ["'](node:|fs|path|os)/);
+  assert.doesNotMatch(source, /\b(process|Bun|setTimeout|setInterval|fetch)\b/);
 });

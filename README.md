@@ -17,3 +17,15 @@ layout. Desktop uses the platform app-data root; `osd server` uses explicit
 the app-private runtime directory structure, and valid OpenCode JSON/JSONC
 configuration. It does not create directories, scan the home directory, or read
 auth files.
+
+## Development
+
+Requires Node.js 20 or later; no Bun installation is needed for this package's
+tests. Run the test suite with npm:
+
+```sh
+npm test
+```
+
+The test script uses Node.js's built-in `node:test` runner and has no additional
+test dependencies.

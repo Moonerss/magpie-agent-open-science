@@ -37,7 +37,7 @@ A locally discovered Open Science backend/config root that passes the adapter's 
 _Avoid_: installation guess
 
 **Companion bridge**:
-The Bun-hosted Magpie plugin component that reads connection intent and safely applies it to Open Science's OpenCode configuration.
+The companion adapter component that reads connection intent and safely applies it to Open Science's OpenCode configuration. Its runtime is an implementation choice, not a requirement of the Magpie Agent contract.
 _Avoid_: Magpie gateway plugin
 
 **Control file**:
