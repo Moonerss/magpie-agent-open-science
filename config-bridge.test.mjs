@@ -46,7 +46,7 @@ test("updates models then merged disconnect restores only owned fields", async (
   assert.equal(restored.theme, "light"); assert.deepEqual(restored.mcp, { keep: true, changed: true });
 });
 
-<<<<<<< HEAD
+
 test("preserves exact route IDs and only maps metadata supplied by the descriptor contract", async () => {
   const ctx = await setup(config());
   ctx.bridge.connect({ ...intent, model: "routing/group/model", models: [{ id: "routing/group/model", name: "Known", context: 32000, ref: "reasoning", rate: 1, rateWas: 2, output: 9000, modalities: ["text", "image"], pricing: { input: 1 } }, { id: "routing/unknown", mystery: true }] });
@@ -99,7 +99,6 @@ test("rejects endpoint, protocol and credential ownership changes without deleti
     assert.ok(await readFile(path.join(state, "original.bak")));
     assert.equal((await parse(ctx.configFile)).provider.magpie.options.apiKey, edited.provider.magpie.options.apiKey);
   }
-});
 });
 
 test("rejects managed provider drift and preserves recovery data", async () => {
