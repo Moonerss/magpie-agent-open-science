@@ -5,7 +5,7 @@
   "keywords": ["open-science", "magpie-agent", "magpie-plugin"],
   "license": "MIT",
   "type": "module",
-  "files": ["openscience.agent.js", "runtime-discovery.js", "companion.js", "config-bridge.js", "openscience.test.mjs", "README.md"],
+  "files": ["openscience.agent.js", "README.md"],
   "scripts": {
     "test": "node --test openscience.test.mjs config-bridge.test.mjs"
   },
@@ -21,8 +21,8 @@
     "agent": "./openscience.agent.js",
     "name": "Open Science",
     "summary": {
-      "en": "Route Open Science's bundled OpenCode runtime through Magpie. Requires the Open Science companion adapter.",
-      "zh": "通过 Magpie 路由 Open Science 的 bundled OpenCode runtime。需要 Open Science companion adapter。"
+      "en": "Route Open Science's bundled OpenCode runtime through Magpie.",
+      "zh": "通过 Magpie 路由 Open Science 的 bundled OpenCode runtime。"
     }
   }
 }

@@ -1,0 +1,9 @@
+.scratch/
+docs/
+.claude/
+GLOSSARY.md
+
+# Standalone companion integration is not used by the Magpie Agent entry point.
+companion.js
+runtime-discovery.js
+config-bridge.js
