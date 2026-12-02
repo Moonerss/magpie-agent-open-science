@@ -7,3 +7,4 @@ GLOSSARY.md
 companion.js
 runtime-discovery.js
 config-bridge.js
+config-bridge.test.mjs
