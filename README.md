@@ -17,9 +17,11 @@ OpenCode installation. Reopen Open Science after connecting or changing models.
 Magpie's descriptor runs in a restricted embedded runtime; it cannot discover
 Open Science installations, inspect both configs, validate the runtime marker,
 or run `companion.js`. Therefore this package relies on Magpie's file editing and
-restore behavior for its supported Desktop path. The standalone Node companion
-API remains available for explicit integrations but is not invoked by Magpie's
-Agents page.
+restore behavior for its supported Desktop path. The agent icon is bundled from
+Open Science Desktop's `favicon-32x32.png` as a PNG data URI, so Magpie stores and
+displays it locally without depending on a separate icon URL. The standalone
+Node companion API remains available for explicit integrations but is not
+invoked by Magpie's Agents page.
 
 ## Development
 
