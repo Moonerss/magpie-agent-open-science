@@ -52,11 +52,14 @@ function writeDurable(file, bytes) {
   const fd = fs.openSync(file, "wx", 0o600);
   try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
-function atomicWrite(file, bytes) {
+function atomicWrite(file, bytes, beforeReplace) {
   const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomUUID()}.tmp`);
   const fd = fs.openSync(temp, "wx", 0o600);
   try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-  try { fs.renameSync(temp, file); } catch (error) { try { fs.unlinkSync(temp); } catch {} throw error; }
+  try {
+    beforeReplace?.();
+    fs.renameSync(temp, file);
+  } catch (error) { try { fs.unlinkSync(temp); } catch {} throw error; }
 }
 function readManifest(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); }
@@ -125,11 +128,12 @@ function mergeIntent(config, intent, manifest) {
 }
 
 export class ConfigBridge {
-  constructor({ configFile, stateDir } = {}) {
+  constructor({ configFile, stateDir, beforeReplace } = {}) {
     if (!configFile || !stateDir) throw new Error("configFile and stateDir are required");
     this.configFile = path.resolve(configFile);
     this.paths = artifactPaths(this.configFile);
     this.stateDir = path.resolve(stateDir);
+    this.beforeReplace = beforeReplace;
     this.paths.dir = path.join(this.stateDir, "openscience-config");
     this.paths.manifest = path.join(this.paths.dir, "manifest.json");
     this.paths.journal = path.join(this.paths.dir, "journal.json");
@@ -250,7 +254,12 @@ export class ConfigBridge {
     try { const fd = fs.openSync(this.paths.journal, "wx", 0o600); fs.writeFileSync(fd, journalBytes); fs.fsyncSync(fd); fs.closeSync(fd); }
     catch (error) { throw new Error(`Cannot create durable journal: ${error.message}`); }
     try {
-      atomicWrite(this.configFile, bytes);
+      atomicWrite(this.configFile, bytes, () => {
+        if (this.beforeReplace) this.beforeReplace(this.configFile);
+        if (readConfig(this.configFile).fingerprint !== before.fingerprint) {
+          throw new Error("Concurrent configuration edit detected");
+        }
+      });
       if (manifest) atomicWrite(this.paths.manifest, Buffer.from(JSON.stringify(manifest, null, 2)));
       else { try { fs.unlinkSync(this.paths.manifest); } catch {} }
       fs.unlinkSync(this.paths.journal);

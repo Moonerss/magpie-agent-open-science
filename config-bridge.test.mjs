@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { mkdtemp, readFile, writeFile, lstat, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ const setup = async (source) => {
   const root = await mkdtemp(path.join(tmpdir(), "openscience-bridge-"));
   const configFile = path.join(root, "opencode.jsonc");
   await writeFile(configFile, source);
-  return { root, configFile, bridge: new ConfigBridge({ configFile, stateDir: path.join(root, "state") }) };
+  return { root, configFile, stateDir: path.join(root, "state"), bridge: new ConfigBridge({ configFile, stateDir: path.join(root, "state") }) };
 };
 const intent = { gateway: { v1: "https://magpie.invalid/v1", key: "gateway-secret" }, model: "routing/research", models: [{ id: "routing/research", name: "Research", context: 64000 }] };
 const parse = async (file) => JSON.parse((await readFile(file, "utf8")).replace(/^﻿/, ""));
@@ -175,6 +176,21 @@ test("recover finishes disconnect cleanup before and after config replacement th
     assert.equal(ctx.bridge.disconnect().changed, false);
     assert.equal(ctx.bridge.connect(intent).status, "connected");
   }
+});
+
+test("rejects an edit injected after journaling before config replacement", async () => {
+  const ctx = await setup(config());
+  const bridge = new ConfigBridge({
+    configFile: ctx.configFile,
+    stateDir: ctx.stateDir,
+    beforeReplace(file) {
+      const source = fs.readFileSync(file, "utf8");
+      fs.writeFileSync(file, source.replace('"theme":"dark"', '"theme":"concurrent edit"'));
+    },
+  });
+  assert.throws(() => bridge.connect(intent), /Concurrent configuration edit/);
+  assert.match(await readFile(ctx.configFile, "utf8"), /"theme":"concurrent edit"/);
+  assert.ok(await readFile(path.join(ctx.stateDir, "openscience-config", "journal.json")));
 });
 
 test("rejects symlinked config targets", async () => {
