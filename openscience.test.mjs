@@ -77,25 +77,34 @@ test("validates both JSON and JSONC files when both are consumed", async () => {
   assert.equal(discoverRuntime({ profile: "desktop", desktopRoot: root }).status, "malformed");
 });
 
-test("registers the descriptor as a community agent package", () => {
+test("registers the descriptor as a direct Open Science Desktop config adapter", () => {
   assert.equal(pkg.magpie.agent, "./openscience.agent.js");
   assert.ok(registry.plugins.some((item) => item.package === pkg.name && item.kind === "agent" && item.community === true));
+  assert.equal(agent.config, "$APPDATA/com.ai4s.workbench/runtime/xdg-config/opencode/opencode.json");
+  assert.equal(agent.format, "json");
+  assert.deepEqual(agent.merge, ["provider.magpie.models"]);
 });
 
 const fixture = {
-  gateway: { v1: "http://127.0.0.1:3425/v1", key: "magpie-openscience" },
-  model: "route/research-group",
+  gateway: { url: "http://127.0.0.1:3425", v1: "http://127.0.0.1:3425/v1", key: "magpie-openscience" },
+  model: { id: "route/research-group", name: "Research group", context: 128000, output: 8192, images: 1, efforts: ["high"] },
   models: [
-    { value: "route/research-group", label: "Research group", context: 128000 },
-    { value: "provider/model", ref: "catalog-entry" },
+    { id: "route/research-group", name: "Research group", context: 128000, output: 8192, images: 1, efforts: ["high"] },
+    { id: "provider/model", name: "Provider model" },
   ],
-  agent: { id: "openscience", version: "0.1.0", profile: "desktop" },
+  agent: { id: "openscience", config: "C:/Users/test/AppData/Roaming/com.ai4s.workbench/runtime/xdg-config/opencode/opencode.json" },
 };
 
-test("companion connects descriptor intent and persists only Magpie gateway credentials", async () => {
-  const root = tempRoot("connect-e2e");
+test("companion consumes its explicit versioned intent independently of the Magpie descriptor", async () => {
+  const root = tempRoot("companion-connect");
   await runtimeFixture(root, { config: '{"$schema":"https://opencode.ai/config.json","theme":"dark","mcp":{"keep":true}}' });
-  const intent = connect(fixture);
+  const intent = {
+    version: 1,
+    agent: "openscience",
+    gateway: fixture.gateway,
+    model: fixture.model.id,
+    models: [{ id: fixture.model.id, name: fixture.model.name, context: fixture.model.context }],
+  };
   const result = connectOpenScience(intent, { profile: "desktop", desktopRoot: root, stateDir: path.join(root, "adapter-state") });
   assert.deepEqual(result, { status: "connected", profile: "desktop", reload: "reopen", changed: true, action: "Reopen Open Science to load the Magpie connection." });
   const configFile = path.join(root, "runtime/xdg-config/opencode/opencode.json");
@@ -110,72 +119,88 @@ test("companion connects descriptor intent and persists only Magpie gateway cred
 });
 
 test("companion returns actionable discovery, intent, and write-conflict statuses", async () => {
+  const companionIntent = { version: 1, agent: "openscience", gateway: fixture.gateway };
   assert.equal(connectOpenScience({ version: 9, agent: "openscience" }, { profile: "desktop" }).status, "malformed");
-  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "remote" }).status, "unsupported");
-  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "desktop", desktopRoot: tempRoot("missing") }).status, "missing");
+  assert.equal(connectOpenScience(companionIntent, { profile: "remote" }).status, "unsupported");
+  assert.equal(connectOpenScience(companionIntent, { profile: "desktop", desktopRoot: tempRoot("missing") }).status, "missing");
   const first = tempRoot("ambiguous-a"), second = tempRoot("ambiguous-b");
   await runtimeFixture(first); await runtimeFixture(second);
-  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "desktop", candidateRoots: [first, second] }).status, "ambiguous");
+  assert.equal(connectOpenScience(companionIntent, { profile: "desktop", candidateRoots: [first, second] }).status, "ambiguous");
   const root = tempRoot("conflict");
   await runtimeFixture(root, { config: "{ broken" });
-  assert.equal(connectOpenScience({ version: 1, agent: "openscience", gateway: fixture.gateway }, { profile: "desktop", desktopRoot: root }).status, "malformed");
+  assert.equal(connectOpenScience(companionIntent, { profile: "desktop", desktopRoot: root }).status, "malformed");
   const conflictRoot = tempRoot("write-conflict"); await runtimeFixture(conflictRoot);
   const conflictState = path.join(conflictRoot, "state", "openscience-config");
   await mkdir(conflictState, { recursive: true });
   await writeFile(path.join(conflictState, "lock"), "held");
-  assert.equal(connectOpenScience(connect(fixture), { profile: "desktop", desktopRoot: conflictRoot, stateDir: path.join(conflictRoot, "state") }).status, "conflict");
+  assert.equal(connectOpenScience(companionIntent, { profile: "desktop", desktopRoot: conflictRoot, stateDir: path.join(conflictRoot, "state") }).status, "conflict");
 });
 
-test("does not persist descriptor values outside the supported contract", async () => {
-  const root = tempRoot("secret-boundary"); await runtimeFixture(root);
-  const contaminated = connect({ ...fixture, vendorCredential: "vendor-secret" });
-  const result = connectOpenScience(contaminated, { profile: "desktop", desktopRoot: root, stateDir: path.join(root, "state") });
-  assert.equal(result.status, "connected");
-  const configFile = path.join(root, "runtime/xdg-config/opencode/opencode.json");
-  const text = await readFile(configFile, "utf8");
-  assert.ok(!text.includes("vendor-secret"));
-  assert.equal(JSON.parse(text).provider.magpie.options.apiKey, fixture.gateway.key);
+test("descriptor ignores unsupported fields and never accepts upstream credentials", () => {
+  const result = connect({ ...fixture, vendorCredential: "vendor-secret" });
+  assert.equal(JSON.stringify(result).includes("vendor-secret"), false);
+  assert.equal(result["provider.magpie"].options.apiKey, fixture.gateway.key);
 });
 
 test("registers a model-aware Open Science agent descriptor", () => {
   assert.deepEqual(agent, {
     id: "openscience",
     name: "Open Science",
-    config: "~/.config/open-science/magpie-connection.json",
+    config: "$APPDATA/com.ai4s.workbench/runtime/xdg-config/opencode/opencode.json",
     format: "json",
     model: "model",
-    notice: "Reopen Open Science after connecting so its bundled OpenCode runtime reloads the connection.",
+    prefix: "magpie/",
+    merge: ["provider.magpie.models"],
+    notice: "Reopen Open Science to load the Magpie connection.",
   });
 });
 
-test("translates supported injected values into a versioned companion intent", () => {
+test("translates Magpie's real injected values into direct OpenCode config fields", () => {
   assert.deepEqual(connect(fixture), {
-    version: 1,
-    agent: "openscience",
-    gateway: fixture.gateway,
-    model: "route/research-group",
-    models: [
-      { id: "route/research-group", name: "Research group", context: 128000 },
-      { id: "provider/model", ref: "catalog-entry" },
-    ],
-    agentMetadata: fixture.agent,
+    "provider.magpie": {
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL: fixture.gateway.v1, apiKey: fixture.gateway.key },
+      models: {
+        "route/research-group": {
+          name: "Research group",
+          limit: { context: 128000, output: 8192 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "provider/model": { name: "Provider model" },
+      },
+    },
   });
 });
 
-test("supports lifecycle updates with only the injected selected model", () => {
-  assert.deepEqual(connect({ gateway: fixture.gateway, model: "provider/second" }), {
-    version: 1,
-    agent: "openscience",
-    gateway: fixture.gateway,
-    model: "provider/second",
+test("maps Magpie model catalog entries and exact route IDs", () => {
+  const result = connect({ gateway: fixture.gateway, models: fixture.models });
+  assert.deepEqual(result["provider.magpie"].models, {
+    "route/research-group": {
+      name: "Research group",
+      limit: { context: 128000, output: 8192 },
+      modalities: { input: ["text", "image"], output: ["text"] },
+    },
+    "provider/model": { name: "Provider model" },
   });
 });
 
-test("does not invent catalog or agent metadata when Magpie omits them", () => {
+test("supports Magpie lifecycle updates with only the injected model selection", () => {
+  assert.deepEqual(connect({ gateway: fixture.gateway, model: { id: "provider/second", name: "Second" } }), {
+    "provider.magpie": {
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL: fixture.gateway.v1, apiKey: fixture.gateway.key },
+      models: {},
+    },
+  });
+});
+
+test("omits the model catalog when Magpie does not supply it", () => {
   assert.deepEqual(connect({ gateway: fixture.gateway }), {
-    version: 1,
-    agent: "openscience",
-    gateway: fixture.gateway,
+    "provider.magpie": {
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL: fixture.gateway.v1, apiKey: fixture.gateway.key },
+      models: {},
+    },
   });
 });
 

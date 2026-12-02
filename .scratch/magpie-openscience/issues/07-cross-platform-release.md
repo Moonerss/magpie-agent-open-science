@@ -9,7 +9,7 @@
 - [x] Record declared Magpie and Open Science Desktop/server version ranges (package metadata; not independently validated against vendor releases).
 - [x] Verify declared Windows, macOS and Linux profile path fixtures only; no native platform installation/runtime validation was performed.
 - [x] Verify default Desktop roots and explicit server state directory precedence/path handling in fixtures.
-- [ ] Verify installation and live descriptor-to-companion connect, model update/in-app selection, disconnect and reconnect. Current unit tests exercise the API over synthetic runtime fixtures but do not install the package into Magpie or Open Science; ticket 06 also has recovery cases still open.
+- [ ] Verify installation and live descriptor-to-companion connect, model update/in-app selection, disconnect and reconnect. Current unit tests call the descriptor and companion APIs directly over synthetic runtime fixtures, so Magpie-to-companion invocation remains unproven; native installations are also untested.
 - [ ] Verify gateway/model unavailability and native concurrent-edit/journal recovery behavior across supported platforms. The bridge can surface config conflicts but has no contract-provided gateway health signal; concurrency tests simulate journal/drift states rather than an actual simultaneous writer.
 - [ ] Confirm vendor credentials are excluded from logs, workspace, provenance, recovery exports and test snapshots. The descriptor contract excludes upstream credentials; broader end-to-end sinks are not present/verified.
 - [x] Document local-only scope, reopen/restart notice, manual recovery and fail-closed behavior within the current implementation boundary.
