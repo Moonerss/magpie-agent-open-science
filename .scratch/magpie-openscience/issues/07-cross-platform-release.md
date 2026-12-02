@@ -4,13 +4,13 @@
 
 **Blocked by:** 05: Synchronize managed Magpie models; 06: Disconnect with ownership-aware recovery.
 
-**Status:** ready-for-agent
+**Status:** in progress — tickets 05 and 06 are resolved and ticket 04 remains in progress as recorded there; this ticket's live/native release evidence remains open. Portable Node fixtures and package declarations are not vendor certification or native platform validation.
 
-- [ ] Record supported Magpie and Open Science Desktop/server version ranges.
-- [ ] Verify only declared Windows, macOS and Linux profile fixtures.
-- [ ] Verify default runtime roots and explicit server state directories.
-- [ ] Verify install, connect, model update, in-app model selection, disconnect and reconnect.
-- [ ] Verify multiple candidates, malformed/unsupported config, gateway/model unavailability, concurrent edits and journal recovery.
-- [ ] Confirm vendor credentials never enter Open Science config, logs, workspace, provenance, recovery exports or test snapshots.
-- [ ] Document local-only scope, restart/reopen notice, manual recovery and fail-closed behavior.
-- [ ] Publish accurate community package metadata and support caveats.
+- [x] Record declared Magpie and Open Science Desktop/server version ranges (package metadata; not independently validated against vendor releases).
+- [x] Verify declared Windows, macOS and Linux profile path fixtures only; no native platform installation/runtime validation was performed.
+- [x] Verify default Desktop roots and explicit server state directory precedence/path handling in fixtures.
+- [ ] Verify installation and live descriptor-to-companion connect, model update/in-app selection, disconnect and reconnect. Current unit tests call the descriptor and companion APIs directly over synthetic runtime fixtures, so Magpie-to-companion invocation remains unproven; native installations are also untested.
+- [ ] Verify gateway/model unavailability and native concurrent-edit/journal recovery behavior across supported platforms. The bridge can surface config conflicts but has no contract-provided gateway health signal; concurrency tests simulate journal/drift states rather than an actual simultaneous writer.
+- [ ] Confirm vendor credentials are excluded from logs, workspace, provenance, recovery exports and test snapshots. The descriptor contract excludes upstream credentials; broader end-to-end sinks are not present/verified.
+- [x] Document local-only scope, reopen/restart notice, manual recovery and fail-closed behavior within the current implementation boundary.
+- [x] Publish package version/support ranges and support caveats in package metadata and README; ranges are declared compatibility targets, not certification.
