@@ -19,6 +19,7 @@
   },
   "magpie": {
     "agent": "./openscience.agent.js",
+    "icon": "https://raw.githubusercontent.com/ai4s-research/open-science/master/apps/desktop/public/favicon-32x32.png",
     "name": "Open Science",
     "summary": {
       "en": "Route Open Science's bundled OpenCode runtime through Magpie.",
